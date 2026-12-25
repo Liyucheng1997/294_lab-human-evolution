@@ -15,6 +15,7 @@ export const ELLIPSOID = 1;
 export const ROUNDCONE = 2;
 export const BOX = 3;
 export const TORUS = 4;
+export const LOFT = 5;
 
 export const OP_ADD = 0;
 export const OP_SUB = 1;
@@ -63,8 +64,25 @@ export interface Prim {
   wk: number;
   tag: number;
   p: Float64Array;
+  /** 放样体：每个加密站点对应的骨骼编号（沿轴平滑过渡） */
+  sb?: Int32Array;
   min: [number, number, number];
   max: [number, number, number];
+}
+
+/** 放样站点：沿中轴的一个横截面 */
+export interface Station {
+  /** 截面中心 */
+  c: [number, number, number];
+  /** 半宽（侧向） */
+  w: number;
+  /** 上半高 / 下半高（相对中心） */
+  t: number;
+  b?: number;
+  /** 超椭圆指数：2 为椭圆，>2 趋向方，<2 趋向菱形 */
+  e?: number;
+  /** 该站所属骨骼 */
+  bone?: string;
 }
 
 export interface BoneDef {
@@ -213,6 +231,72 @@ export class Sculpt {
     return this.make(TORUS, [x, y, z, R, r, ...M], [x - ext, y - ext, z - ext], [x + ext, y + ext, z + ext], o);
   }
 
+  /**
+   * 放样体：由一串横截面沿中轴连成的光滑曲面（躯干、鱼身、四肢、尾）。
+   * 轮廓完全由站点决定，不会出现椭球堆叠的“香肠感”。
+   * up 为截面的“上”方向；caps 为两端圆帽的长度系数。
+   */
+  loft(st: Station[], o: PrimOpts & { up?: Vec; caps?: [number, number]; dense?: number } = {}) {
+    const { up = [0, 1, 0], caps = [0.7, 0.7], dense = 4, ...opts } = o;
+    const n = st.length;
+    const N = (n - 1) * dense + 1;
+    const U = new THREE.Vector3(vx(up), vy(up), vz(up)).normalize();
+    const cr = (a: number, b: number, c: number, d: number, t: number) => {
+      const t2 = t * t, t3 = t2 * t;
+      return 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3);
+    };
+    const get = (i: number) => st[Math.max(0, Math.min(n - 1, i))];
+    const cs: THREE.Vector3[] = [];
+    const rad: number[][] = [];
+    const sb = new Int32Array(N);
+    const defBone = this.boneIndex(opts.bone ?? this.defaults.bone ?? "root");
+    for (let k = 0; k < N; k++) {
+      const u = k / dense, i = Math.min(n - 2, Math.floor(u)), f = u - i;
+      const [A, B, C, D] = [get(i - 1), get(i), get(i + 1), get(i + 2)];
+      const g = (h: (s: Station) => number) => cr(h(A), h(B), h(C), h(D), f);
+      const pos = (h: (s: Station) => number) => Math.max(Math.min(h(B), h(C)) * 0.6, g(h));
+      cs.push(new THREE.Vector3(g((q) => q.c[0]), g((q) => q.c[1]), g((q) => q.c[2])));
+      rad.push([pos((q) => q.w), pos((q) => q.t), pos((q) => q.b ?? q.t), pos((q) => q.e ?? 2)]);
+      const near = f < 0.5 ? B : C;
+      sb[k] = near.bone ? this.boneIndex(near.bone) : defBone;
+    }
+    const S = 14;
+    const p: number[] = [N, caps[0], caps[1]];
+    const min = [1e9, 1e9, 1e9], max = [-1e9, -1e9, -1e9];
+    const tan = new THREE.Vector3(), side = new THREE.Vector3(), upv = new THREE.Vector3();
+    for (let k = 0; k < N; k++) {
+      tan.subVectors(cs[Math.min(N - 1, k + 1)], cs[Math.max(0, k - 1)]).normalize();
+      side.crossVectors(tan, U).normalize();
+      upv.crossVectors(side, tan).normalize();
+      const [w, t, b, e] = rad[k];
+      p.push(cs[k].x, cs[k].y, cs[k].z, side.x, side.y, side.z, upv.x, upv.y, upv.z, w, t, b, e, 0);
+      const R = Math.max(w, t, b) * (e > 2 ? 1.2 : 1);
+      for (let a = 0; a < 3; a++) {
+        const c = cs[k].getComponent(a);
+        min[a] = Math.min(min[a], c - R);
+        max[a] = Math.max(max[a], c + R);
+      }
+    }
+    void S;
+    const pr = this.make(LOFT, p, min, max, opts);
+    pr.sb = sb;
+    return pr;
+  }
+
+  /** 梭形肌肉：两端附着点之间的扁椭球，out 为隆起朝向 */
+  muscle(a: Vec, b: Vec, wide: number, thick: number, out: Vec, o?: PrimOpts, over = 1.12) {
+    const A = new THREE.Vector3(vx(a), vy(a), vz(a)), B = new THREE.Vector3(vx(b), vy(b), vz(b));
+    const y = B.clone().sub(A);
+    const L = y.length();
+    y.normalize();
+    const z = new THREE.Vector3(vx(out), vy(out), vz(out));
+    z.addScaledVector(y, -z.dot(y)).normalize();
+    const x = new THREE.Vector3().crossVectors(y, z);
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+    const c = A.add(B).multiplyScalar(0.5);
+    return this.ellipsoid(c, [wide, (L / 2) * over, thick], q, o);
+  }
+
   /** 左右对称地执行 fn(side)，side = +1 / -1（沿 x 轴镜像时由调用者决定用法） */
   mirror(fn: (side: 1 | -1) => void) {
     fn(1);
@@ -303,6 +387,9 @@ export function primDistance(pr: Prim, x: number, y: number, z: number): number 
       d = Math.sqrt(q * q + ly * ly) - p[4];
       break;
     }
+    case LOFT:
+      d = loftDistance(p, x, y, z);
+      break;
     default:
       d = 1e9;
   }
@@ -311,6 +398,60 @@ export function primDistance(pr: Prim, x: number, y: number, z: number): number 
     d += pr.noiseAmp * sharedNoise.fbm(x * f, y * f, z * f, 3);
   }
   return d;
+}
+
+/** 最近一次放样求值命中的站点参数（供蒙皮权重使用） */
+export let loftSeg = 0;
+export let loftFrac = 0;
+
+function loftDistance(p: Float64Array, x: number, y: number, z: number) {
+  const N = p[0];
+  let best = 1e18, bi = 0, bf = 0;
+  // 在中轴折线上找最近点
+  for (let k = 0; k < N - 1; k++) {
+    const o = 3 + k * 14;
+    const ax = p[o], ay = p[o + 1], az = p[o + 2];
+    const bx = p[o + 14] - ax, by = p[o + 15] - ay, bz = p[o + 16] - az;
+    const qx = x - ax, qy = y - ay, qz = z - az;
+    let t = (qx * bx + qy * by + qz * bz) / (bx * bx + by * by + bz * bz + 1e-18);
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const dx = qx - bx * t, dy = qy - by * t, dz = qz - bz * t;
+    const d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 < best) {
+      best = d2;
+      bi = k;
+      bf = t;
+    }
+  }
+  loftSeg = bi;
+  loftFrac = bf;
+  const o = 3 + bi * 14, n = o + 14, f = bf, g = 1 - f;
+  const qx = x - (p[o] * g + p[n] * f), qy = y - (p[o + 1] * g + p[n + 1] * f), qz = z - (p[o + 2] * g + p[n + 2] * f);
+  const sx = p[o + 3] * g + p[n + 3] * f, sy = p[o + 4] * g + p[n + 4] * f, sz = p[o + 5] * g + p[n + 5] * f;
+  const ux = p[o + 6] * g + p[n + 6] * f, uy = p[o + 7] * g + p[n + 7] * f, uz = p[o + 8] * g + p[n + 8] * f;
+  const w = p[o + 9] * g + p[n + 9] * f;
+  const u = qx * sx + qy * sy + qz * sz, v = qx * ux + qy * uy + qz * uz;
+  const h = v > 0 ? p[o + 10] * g + p[n + 10] * f : p[o + 11] * g + p[n + 11] * f;
+  const e = p[o + 12] * g + p[n + 12] * f;
+  // 轴向余量：只在两端出现，形成圆帽
+  const rest = best - u * u - v * v;
+  const cap = Math.min(w, h) * (bi === 0 && f < 0.5 ? p[1] : p[2]) + 1e-6;
+  const a = rest > 0 ? Math.sqrt(rest) : 0;
+  const X = Math.abs(u) / w, Y = Math.abs(v) / h, Z = a > 1e-6 && (bi === 0 || bi === N - 2) ? a / cap : 0;
+  if (Math.abs(e - 2) < 0.02) {
+    const k0 = Math.sqrt(X * X + Y * Y + Z * Z);
+    if (k0 < 1e-6) return -Math.min(w, h);
+    const gx = X / w, gy = Y / h, gz = Z / cap;
+    const k1 = Math.sqrt(gx * gx + gy * gy + gz * gz);
+    return Math.max(((k0 - 1) * k0) / k1, -Math.min(w, h));
+  }
+  const s0 = Math.pow(X, e) + Math.pow(Y, e) + Math.pow(Z, e);
+  if (s0 < 1e-9) return -Math.min(w, h);
+  const k0 = Math.pow(s0, 1 / e);
+  const m = Math.pow(k0, 1 - e);
+  const gx = (Math.pow(X, e - 1) * m) / w, gy = (Math.pow(Y, e - 1) * m) / h, gz = (Math.pow(Z, e - 1) * m) / cap;
+  const gl = Math.sqrt(gx * gx + gy * gy + gz * gz) || 1;
+  return Math.max((k0 - 1) / gl, -Math.min(w, h));
 }
 
 /** Inigo Quilez 的任意朝向圆锥胶囊 */

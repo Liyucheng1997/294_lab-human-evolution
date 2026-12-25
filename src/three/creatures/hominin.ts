@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { StageModel, FrameContext, disposeGroup } from "../util";
 import { createRig, geometryFrom, skinnedFrom, Poser, Rig, anchor, keys } from "../sculpt/rig";
 import { meshAsync } from "../sculpt/meshPool";
-import { organicMaterial, furShells, eyeMaterial, ghostMaterial, boneMaterial, HOMOLOGY } from "../materials";
+import { organicMaterial, furShells, furStrands, eyeMaterial, ghostMaterial, boneMaterial, HOMOLOGY } from "../materials";
 import { HOMININS, HomSpec, sculptHominin, fineRegion, sideName, HomGeo } from "./homininSculpt";
 import { homininSkeleton } from "./homininSkeleton";
 import { makeHandaxe, makeHammerstone, makeCore, makeSpear, makeFlake } from "./tools";
@@ -24,7 +24,7 @@ export function prepareHominin(id: string) {
   const { sculpt, geo } = sculptHominin(sp);
   const region = fineRegion(geo);
   const body = meshAsync(`${id}:body`, sculpt.prims, { voxel: 0.0048, region, regionMode: "outside", overlap: 0.012 });
-  const fine = meshAsync(`${id}:fine`, sculpt.prims, { voxel: 0.0022, region, regionMode: "inside" });
+  const fine = meshAsync(`${id}:fine`, sculpt.prims, { voxel: 0.0019, region, regionMode: "inside" });
   const hasFur = sp.fur > 0.05 || sp.scalpHair > 0;
   const furBounds = sp.fur > 0.05 ? undefined : new THREE.Box3(new THREE.Vector3(-0.3, geo.regions.neckCut, -0.3), new THREE.Vector3(0.3, 3, 0.4));
   const fur = hasFur ? meshAsync(`${id}:fur`, sculpt.prims, { voxel: 0.009, bounds: furBounds }) : Promise.resolve(null);
@@ -41,16 +41,19 @@ export async function buildHomininModel(id: string): Promise<StageModel> {
 
   // ---- 皮肤：身体粗网格 + 头/手/脚细网格，交界处无缝 ----
   const skinLook = {
-    roughness: sp.fur > 0.5 ? 0.75 : 0.52,
-    sheen: 0.25,
+    roughness: sp.fur > 0.5 ? 0.7 : 0.58,
+    sheen: 0.2,
     sheenColor: "#b08a78",
     sheenRoughness: 0.5,
-    wrinkleFreq: 180,
-    bump: 0.0022,
-    pores: 1,
-    poreFreq: 900,
-    mottle: 0.1,
-    mottleFreq: 18,
+    wrinkleFreq: 150,
+    bump: 0.0016,
+    pores: 1.6,
+    poreFreq: 1100,
+    mottle: 0.16,
+    mottleFreq: 22,
+    sss: [0.42, 0.16, 0.09] as [number, number, number],
+    blotch: 0.12,
+    blotchColor: "#8a3a28",
   };
   const skinMat = organicMaterial(skinLook);
   const body = skinnedFrom(rig, geometryFrom(bodyData), skinMat);
@@ -62,20 +65,32 @@ export async function buildHomininModel(id: string): Promise<StageModel> {
   if (furData) {
     const furGeo = geometryFrom(furData);
     const bodyFur = sp.fur > 0.05;
-    fur = furShells(
-      body,
-      { ...skinLook, roughness: 0.85, sheen: 0.6, sheenColor: bodyFur ? sp.furColor : "#6a5a50" },
-      {
-        shells: bodyFur ? 14 : 10,
-        length: bodyFur ? sp.furLen : sp.hairLen,
-        density: bodyFur ? 560 : 1100,
-        comb: bodyFur ? [0, -0.9, -0.2] : [0, 0, -0.1],
-        rootDark: 0.35,
-        tipLight: bodyFur ? 1.25 : 1.05,
-        thickness: bodyFur ? 0.85 : 0.95,
-      },
-      furGeo,
-    );
+    fur = new THREE.Group();
+    fur.name = "fur";
+    // 底绒：少量壳层填满毛根；外层：几万根真实毛发丝
+    const tintGeo = furGeo.attributes.color as THREE.BufferAttribute, det = furGeo.attributes.aDetail as THREE.BufferAttribute;
+    const fc = new THREE.Color(sp.furColor), hc = new THREE.Color(sp.hairColor);
+    const headY = geo.regions.neckCut;
+    if (bodyFur) for (let i = 0; i < tintGeo.count; i++) if (det.getX(i) > 0.05) {
+      const c = sp.scalpHair > 0 && (furGeo.attributes.position as THREE.BufferAttribute).getY(i) > headY ? hc : fc;
+      tintGeo.setXYZ(i, c.r, c.g, c.b);
+    }
+    const shells = furShells(body, { ...skinLook, roughness: 0.9, sheen: 0 }, { shells: 6, length: (bodyFur ? sp.furLen : Math.min(0.012, sp.hairLen)) * 0.42, density: 700, comb: [0, -0.9, -0.2], rootDark: 0.35, tipLight: 0.8, thickness: 0.95 }, furGeo);
+    fur.add(shells);
+    const neckY = geo.regions.neckCut, O = geo.O;
+    const comb = (p: THREE.Vector3, n: THREE.Vector3, out: THREE.Vector3) => {
+      if (p.y > neckY) out.set((p.x - O[0]) * 7, p.z > O[2] - 0.01 ? 0.05 : -0.95, -1.1);
+      else if (Math.abs(p.x) > sp.shoulderHalf + 0.03 && p.y < geo.shoulderY - sp.upperArm) out.set(Math.sign(p.x) * 0.25, 0.7, -0.7);
+      else out.set(p.x * 0.8, -1, n.z > 0 ? 0.1 : -0.25);
+    };
+    if (bodyFur) {
+      fur.add(furStrands(body, furGeo, { count: 95000, length: sp.furLen, width: 0.00075, comb, lay: 0.68, droop: 0.45, rootDark: 0.5, tipLight: 1.35, tipTint: "#ffe6c8", clump: 0.75, gloss: 0.5, seed: 3 }));
+    } else if (id === "sapiens") {
+      // 紧密卷曲的短发
+      fur.add(furStrands(body, furGeo, { count: 46000, length: 0.017, width: 0.0006, comb: (_p, n, o) => o.set(n.z, n.x, n.y), lay: 0.35, droop: 0, curl: 0.42, rootDark: 0.6, tipLight: 1.5, clump: 1, gloss: 0.35, segments: 7, seed: 5 }));
+    } else {
+      fur.add(furStrands(body, furGeo, { count: 62000, length: sp.hairLen, width: 0.0007, comb, lay: 0.72, droop: 0.7, curl: 0.05, rootDark: 0.6, tipLight: 1.6, tipTint: "#ffd8b0", clump: 0.8, gloss: 0.45, segments: 6, seed: 5 }));
+    }
     rig.root.add(fur);
   }
 
@@ -112,6 +127,40 @@ export async function buildHomininModel(id: string): Promise<StageModel> {
     gripR.add(handaxe);
     handaxe.rotation.set(0.2, 0, Math.PI / 2 + 0.2);
     handaxe.position.set(0.012, -0.01, 0.0);
+  }
+
+  // 贝珠项链（纳萨螺壳，北非约 14 万年前已有）
+  if (id === "sapiens") {
+    const shell = new THREE.SphereGeometry(0.0072, 14, 10);
+    shell.scale(0.8, 1.25, 0.7);
+    const N = 30;
+    const cord: THREE.Vector3[] = [];
+    const beads = new THREE.InstancedMesh(shell, new THREE.MeshPhysicalMaterial({ color: "#e4d4b8", roughness: 0.35, clearcoat: 0.4 }), N);
+    const o = new THREE.Object3D(), ray = new THREE.Raycaster();
+    const probe = new THREE.Mesh(body.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    probe.updateMatrixWorld();
+    for (let i = 0; i < N; i++) {
+      const u = (i / (N - 1)) * 2 - 1, a = u * 1.25;
+      const y = geo.shoulderY + 0.062 - 0.135 * ((1 + Math.cos(a)) / 2) ** 1.8;
+      const dir = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+      ray.set(new THREE.Vector3(0, y, -0.02).addScaledVector(dir, 0.4), dir.clone().negate());
+      const h = ray.intersectObject(probe)[0];
+      o.position.copy(h ? h.point : new THREE.Vector3(0, y, 0)).addScaledVector(dir, 0.004);
+      o.position.sub(rig.rest.chest);
+      cord.push(o.position.clone());
+      o.rotation.set(0, a, u * 0.9 + (i % 2 ? 0.2 : -0.2));
+      o.updateMatrix();
+      beads.setMatrixAt(i, o.matrix);
+      beads.setColorAt(i, new THREE.Color(i % 7 === 3 ? "#b8543a" : "#ffffff"));
+    }
+    // 皮绳绕过颈后
+    const nk = (x: number, dy: number, z: number) => new THREE.Vector3(x, geo.shoulderY + dy, z).sub(rig.rest.chest);
+    cord.push(nk(0.068, 0.036, -0.012), nk(0.052, 0.052, -0.06), nk(0, 0.056, -0.088), nk(-0.052, 0.052, -0.06), nk(-0.068, 0.036, -0.012));
+    rig.bones.chest.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(cord, true), 160, 0.0018, 6, true), new THREE.MeshStandardMaterial({ color: "#3a2416", roughness: 0.9 })));
+    (probe.material as THREE.Material).dispose();
+    beads.castShadow = true;
+    beads.frustumCulled = false;
+    rig.bones.chest.add(beads);
   }
 
   // ---- 锚点（热点） ----
@@ -175,9 +224,9 @@ export async function buildHomininModel(id: string): Promise<StageModel> {
     group: g,
     lift: 0,
     focus: new THREE.Vector3(0, totalH * 0.55, 0),
-    distance: 1.6 + totalH * 1.9,
-    azimuth: 0.5,
-    elevation: 0.12,
+    distance: 1.15 + totalH * 1.72,
+    azimuth: 0.42,
+    elevation: 0.07,
     anchors,
     actions,
     play: (a) => anim.play(a as Mode),

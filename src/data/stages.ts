@@ -5,16 +5,21 @@
  */
 
 export type EnvKind =
-  | "micro" // 微观：显微镜下的水体
-  | "ocean" // 开阔浅海
-  | "seafloor" // 海底与微生物席
-  | "shore" // 浅水河口 / 泥岸
-  | "swamp" // 石炭纪煤炭森林
-  | "night" // 三叠纪夜晚林地
-  | "canopy" // 热带雨林树冠
+  | "vent" // 碱性热液喷口的矿物微孔
+  | "sunlit" // 阳光照透的表层海水
+  | "micro" // 微观：深蓝水体
+  | "seafloor" // 埃迪卡拉海底花园
+  | "cambrian" // 寒武纪澄江浅海
+  | "silurian" // 志留纪礁石海
+  | "shore" // 泥盆纪河口清晨
+  | "swamp" // 石炭纪煤沼森林
+  | "night" // 三叠纪末月夜
+  | "canopy" // 始新世雨林树冠
   | "woodland" // 疏林
+  | "laetoli" // 火山灰平原
   | "savanna" // 稀树草原
-  | "cave"; // 旧石器时代营地
+  | "dusk" // 草原黄昏
+  | "cave"; // 旧石器时代洞穴
 
 export type Chapter = "微观生命" | "海洋时代" | "登上陆地" | "哺乳与灵长" | "人族";
 
@@ -91,7 +96,7 @@ export const stages: Stage[] = [
       { label: "细胞核", value: "无（拟核）" },
       { label: "能量来源", value: "化学能" },
     ],
-    env: "micro",
+    env: "vent",
     accent: "#8be36a",
     hotspots: [
       { anchor: "nucleoid", label: "拟核", detail: "环状 DNA 直接漂在细胞质中，没有核膜包裹。" },
@@ -127,7 +132,7 @@ export const stages: Stage[] = [
       { label: "大气氧含量", value: "0 → ~1%" },
       { label: "能量来源", value: "阳光" },
     ],
-    env: "micro",
+    env: "sunlit",
     accent: "#4fd1c5",
     hotspots: [
       { anchor: "thylakoid", label: "类囊体膜", detail: "光合作用发生的膜结构，后来被植物的叶绿体继承。" },
@@ -202,9 +207,9 @@ export const stages: Stage[] = [
     env: "seafloor",
     accent: "#e6b566",
     hotspots: [
-      { position: [0, 0.35, 0], label: "中轴", detail: "身体沿中轴分成左右两列“肋”，两侧略微错开——一种早期的对称方式。" },
-      { position: [-1.9, 0.3, 0.6], label: "分节的“肋”", detail: "新的节段从后端不断加入，说明它是持续生长的。" },
-      { position: [1.5, -0.1, 0.9], label: "微生物席", detail: "狄更逊水母可能趴在席上“吸食”，化石旁常留下它移动过的痕迹。" },
+      { position: [0, 0.42, 0], label: "中轴", detail: "身体沿中轴分成左右两列“肋”，两侧略微错开——一种早期的对称方式。" },
+      { position: [-1.5, 0.3, 0.9], label: "分节的“肋”", detail: "新的节段从后端不断加入，说明它是持续生长的。" },
+      { position: [2.4, 0.05, 1.9], label: "微生物席", detail: "狄更逊水母可能趴在席上“吸食”，化石旁常留下它移动过的痕迹。" },
     ],
   },
   {
@@ -235,7 +240,7 @@ export const stages: Stage[] = [
       { label: "脊索", value: "有" },
       { label: "颌", value: "无" },
     ],
-    env: "ocean",
+    env: "cambrian",
     accent: "#f0a35e",
     hotspots: [
       { anchor: "notochord", label: "脊索", detail: "弹性的纵向支撑杆，肌肉靠它发力摆动身体。" },
@@ -271,7 +276,7 @@ export const stages: Stage[] = [
       { label: "颌", value: "有" },
       { label: "成对附肢", value: "胸鳍 + 腹鳍" },
     ],
-    env: "ocean",
+    env: "silurian",
     accent: "#8fb8ff",
     hotspots: [
       { anchor: "jaw", label: "上下颌", detail: "由第一对鳃弓演化而来，全颌鱼已经有硬骨鱼式的颌骨。" },
@@ -489,7 +494,7 @@ export const stages: Stage[] = [
       { label: "脑容量", value: "~450 cc" },
       { label: "行走", value: "习惯性直立" },
     ],
-    env: "savanna",
+    env: "laetoli",
     accent: "#e2b170",
     brainCc: 450,
     heightCm: 110,
@@ -565,7 +570,7 @@ export const stages: Stage[] = [
       { label: "脑容量", value: "~950 cc" },
       { label: "工具", value: "阿舍利手斧 · 火" },
     ],
-    env: "savanna",
+    env: "dusk",
     accent: "#e59a5c",
     brainCc: 950,
     heightCm: 170,

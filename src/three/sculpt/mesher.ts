@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { Sculpt, Prim, OP_ADD, OP_SUB, OP_PAINT, primDistance, evalList } from "./sdf";
+import { Sculpt, Prim, OP_ADD, OP_SUB, OP_PAINT, LOFT, primDistance, evalList, loftSeg, loftFrac } from "./sdf";
 
 /**
  * 稀疏“表面网”（Surface Nets）网格化：
@@ -264,6 +264,7 @@ export function meshSculpt(s: Sculpt | { prims: Prim[] }, opts: MeshOptions): Me
         continue;
       }
       const di = primDistance(pr, x, y, z);
+      const ls = loftSeg, lf = loftFrac;
       let gap: number;
       if (pr.op === OP_ADD) gap = di - dfinal;
       else if (pr.op === OP_SUB) gap = Math.abs(-di - dfinal);
@@ -287,7 +288,16 @@ export function meshSculpt(s: Sculpt | { prims: Prim[] }, opts: MeshOptions): Me
           boneW.set(pr.bone, 1);
         }
       } else {
-        boneW.set(pr.bone, (boneW.get(pr.bone) ?? 0) + w);
+        if (pr.type === LOFT && pr.sb) {
+          // 放样体：在相邻 9 个站点上做窗口平均，得到平滑的骨骼过渡
+          const c = ls + lf, n = pr.sb.length;
+          let tw = 0;
+          for (let q = Math.max(0, Math.ceil(c - 4)); q <= Math.min(n - 1, Math.floor(c + 4)); q++) tw += 4.5 - Math.abs(q - c);
+          for (let q = Math.max(0, Math.ceil(c - 4)); q <= Math.min(n - 1, Math.floor(c + 4)); q++) {
+            const b = pr.sb[q];
+            boneW.set(b, (boneW.get(b) ?? 0) + (w * (4.5 - Math.abs(q - c))) / tw);
+          }
+        } else boneW.set(pr.bone, (boneW.get(pr.bone) ?? 0) + w);
         if (w > bestTagW) {
           bestTagW = w;
           bestTag = pr.tag;

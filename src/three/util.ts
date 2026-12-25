@@ -40,6 +40,8 @@ export interface StageModel {
   follow?: THREE.Object3D;
   /** 1 个场景单位代表多少米，用于比例尺 */
   metersPerUnit: number;
+  /** 本站对后期参数的覆盖（景深范围等） */
+  cine?: Partial<import("./cine").CineParams>;
   /** 透视图例：本站能看到的同源骨骼类别 */
   xrayLegend?: number[];
 }

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { Sculpt, PrimOpts } from "../sculpt/sdf";
+import { Sculpt, PrimOpts, OP_ADD, OP_PAINT } from "../sculpt/sdf";
 import { meshAsync } from "../sculpt/meshPool";
 import type { MeshData, MeshOptions } from "../sculpt/mesher";
 import { createRig, geometryFrom, skinnedFrom, Rig, Poser } from "../sculpt/rig";
@@ -218,6 +218,38 @@ export function swimWave(P: Poser, bones: string[], t: number, amp: number, freq
   }
 }
 
+/**
+ * 鳍：基线 a→b、末缘 tips（按顺序插值），由鳍条与薄膜组成。
+ * 鳍条略高于膜面，光线扫过时能看见一根根的条纹。
+ */
+export function finFan(s: Sculpt, o: { a: T3; b: T3; tips: T3[]; rays: number; r: number; thin: number; bone: string | ((u: number) => string); color: string; ray?: string; k?: number; web?: number }) {
+  const cv = new THREE.CatmullRomCurve3(o.tips.map((p) => new THREE.Vector3(...p)));
+  const P = (u: number) => {
+    const t = cv.getPoint(u);
+    return [lerp3(o.a, o.b, u), [t.x, t.y, t.z] as T3] as const;
+  };
+  const mid = P(0.5), n = norm(cross(sub(mid[1], mid[0]), sub(o.b, o.a)));
+  const N = o.rays;
+  for (let i = 0; i <= N; i++) {
+    const u = i / N, bone = typeof o.bone === "string" ? o.bone : o.bone(u);
+    const [p, q] = P(u);
+    s.cone(p, q, o.r, o.r * 0.4, { bone, k: o.k ?? o.r * 1.4, color: o.ray ?? o.color, scales: 0 });
+    if (i < N) {
+      const [p2, q2] = P((i + 1) / N);
+      // 相邻鳍条之间的薄膜：分三段扁椭球，随末缘宽度展开
+      for (let k = 0; k < 4; k++) {
+        const v0 = k / 4, v1 = (k + 1) / 4;
+        const c = mul(add(add(lerp3(p, q, v0), lerp3(p, q, v1)), add(lerp3(p2, q2, v0), lerp3(p2, q2, v1))), 0.25);
+        const along = sub(q, p), L = len(along) / 4;
+        const w = len(sub(lerp3(p, q, (v0 + v1) / 2), lerp3(p2, q2, (v0 + v1) / 2)));
+        const Y = norm(along), X = norm(cross(Y, n)), Z = cross(X, Y);
+        const qn = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(...X), new THREE.Vector3(...Y), new THREE.Vector3(...Z)));
+        s.ellipsoid(c, [Math.max(w * 0.85, o.thin * 1.5), L * 0.85, o.thin], qn, { bone, k: o.web ?? o.thin * 2, color: o.color, scales: 0 });
+      }
+    }
+  }
+}
+
 /** 爬行动物式步态：躯干左右扭动 + 对角线四肢交替 */
 export function sprawlGait(P: Poser, spine: string[], legs: Array<{ upper: string; lower: string; foot?: string; side: 1 | -1; front: boolean }>, phase: number, w: number, bend = 0.25) {
   const TAU = Math.PI * 2;
@@ -260,6 +292,8 @@ export interface LimbOpts {
   skin?: PrimOpts;
   /** 肌肉隆起的比例 */
   bulk?: number;
+  /** 放样截面的“上”方向，避免与肢体平行 */
+  up?: T3;
 }
 
 export function buildLimb(s: Sculpt, specs: BoneSpec[], o: LimbOpts) {
@@ -270,14 +304,24 @@ export function buildLimb(s: Sculpt, specs: BoneSpec[], o: LimbOpts) {
   s.addBone(U, o.parent, j0);
   s.addBone(L, U, j1);
   s.addBone(H, L, j2);
-  const k = Math.max(r0, r1) * 0.6;
+  const k = Math.max(r0, r1) * 0.5;
   const bulk = o.bulk ?? 1;
-  s.cone(j0, j1, r0, r1 * 0.95, { bone: U, k, ...o.skin });
-  if (bulk > 0) s.ellipsoid(lerp3(j0, j1, 0.4), [r0 * 0.85 * bulk, r0 * 0.85 * bulk, r0 * 0.85 * bulk], null, { bone: U, k, ...o.skin });
-  s.sphere(j1, r1 * 1.02, { bone: L, k: r1 * 0.6, ...o.skin });
-  s.cone(j1, j2, r1 * 0.95, r2, { bone: L, k: r1 * 0.6, ...o.skin });
-  s.cone(j2, j3, r2, r3, { bone: H, k: r2 * 0.6, ...o.skin });
-  s.ellipsoid(lerp3(j2, j3, 0.5), [len(sub(j3, j2)) * 0.55, r2 * 0.7, r2 * 1.3], null, { bone: H, k: r2 * 0.5, ...o.skin });
+  const up = o.up ?? [0, 0, 1];
+  // 上臂 → 前臂 → 腕一气呵成的放样，骨骼权重在肘腕处平滑过渡
+  s.loft(
+    [
+      { c: j0, w: r0, t: r0, bone: U },
+      { c: lerp3(j0, j1, 0.35), w: r0 * (0.88 + 0.16 * bulk), t: r0 * (0.88 + 0.16 * bulk), bone: U },
+      { c: lerp3(j0, j1, 0.75), w: r1 * 1.06, t: r1 * 1.06, bone: U },
+      { c: j1, w: r1, t: r1 * 1.05, bone: U },
+      { c: lerp3(j1, j2, 0.28), w: r1 * (0.9 + 0.12 * bulk), t: r1 * (0.9 + 0.12 * bulk), bone: L },
+      { c: lerp3(j1, j2, 0.7), w: (r1 + r2) * 0.46, t: (r1 + r2) * 0.46, bone: L },
+      { c: j2, w: r2, t: r2, bone: L },
+      { c: lerp3(j2, j3, 0.5), w: r2 * 1.12, t: r2 * 0.95, bone: H },
+      { c: j3, w: r3 * 1.25, t: r3 * 0.9, bone: H },
+    ],
+    { up, k, caps: [0.8, 0.5], ...o.skin },
+  );
   // 骨架
   const side: T3 = norm(cross(sub(j2, j1), [0, 1, 0]));
   specs.push({ bone: U, kind: "shaft", a: j0, b: j1, r: r0 * 0.38, tag: 6 });
@@ -290,11 +334,15 @@ export function buildLimb(s: Sculpt, specs: BoneSpec[], o: LimbOpts) {
     const Ld = dg.len(i);
     const D = `${o.name}D${i}.${S}`;
     s.addBone(D, H, b);
-    const m = add(b, mul(d, Ld * 0.55));
+    // 三节指：先微抬、再平伸、末节下弯；关节处略粗
+    const lift: T3 = [0, dg.r * (dg.claw ? 0.9 : 0.4), 0];
+    const m1 = add(add(b, mul(d, Ld * 0.36)), lift);
+    const m = add(add(b, mul(d, Ld * 0.7)), mul(lift, 0.6));
     const tip = add(b, mul(d, Ld));
-    s.cone(b, m, dg.r, dg.r * 0.85, { bone: D, k: dg.r * 0.6, ...o.skin, color: dg.color ?? o.skin?.color, fur: 0 });
-    s.cone(m, tip, dg.r * 0.85, dg.r * 0.6, { bone: D, k: dg.r * 0.4, ...o.skin, color: dg.color ?? o.skin?.color, fur: 0 });
-    if (dg.claw) s.cone(tip, add(tip, add(mul(d, dg.r * 1.6), [0, -dg.r * 0.8, 0])), dg.r * 0.45, dg.r * 0.08, { bone: D, k: dg.r * 0.2, color: "#2a2420", gloss: 0.8, fur: 0 });
+    const ds = { bone: D, ...o.skin, color: dg.color ?? o.skin?.color, fur: 0 };
+    s.chain([b, m1, m, tip], [dg.r, dg.r * 0.86, dg.r * 0.76, dg.r * 0.66], { ...ds, k: dg.r * 0.4 });
+    for (const q of [m1, m]) s.sphere(q, dg.r * 0.98, { ...ds, k: dg.r * 0.5 });
+    if (dg.claw) s.chain([tip, add(tip, add(mul(d, dg.r * 1.1), [0, dg.r * 0.12, 0])), add(tip, add(mul(d, dg.r * 2.1), [0, -dg.r * 0.75, 0]))], [dg.r * 0.52, dg.r * 0.36, dg.r * 0.05], { bone: D, k: dg.r * 0.16, color: "#2a2018", gloss: 0.8, fur: 0, scales: 0 });
     if (dg.nail) s.sphere(add(tip, [0, dg.r * 0.5, 0]), dg.r * 0.55, { op: "paint", falloff: dg.r * 0.4, color: "#d8c0a8", gloss: 0.9, paints: ["color", "gloss"] });
     // 掌骨（许多小骨）+ 指骨
     specs.push({ bone: H, kind: "shaft", a: lerp3(j2, j3, 0.35), b: b, r: dg.r * 0.35, tag: 8 });
@@ -302,4 +350,25 @@ export function buildLimb(s: Sculpt, specs: BoneSpec[], o: LimbOpts) {
     specs.push({ bone: D, kind: "shaft", a: m, b: tip, r: dg.r * 0.28, tag: 9 });
   }
   return { U, L, H, digits: Array.from({ length: dg.count }, (_, i) => `${o.name}D${i}.${S}`) };
+}
+
+/**
+ * 蜷缩的静止姿态下，手、脚与躯干互相贴着；若网格化成一整张皮，抬手时会拉出“布片”。
+ * 因此把前肢、后肢（以及要张合的下颌）与躯干分别网格化，根部互相插入，接缝藏在毛发里。
+ */
+export function partsOf(s: Sculpt, groups: RegExp[]) {
+  const which = (bone: number) => groups.findIndex((r) => r.test(s.bones[bone].name));
+  return [-1, ...groups.keys()].map((g) => s.prims.filter((p) => p.op === OP_PAINT || which(p.sb ? p.sb[p.sb.length - 1] : p.bone) === g || (p.op !== OP_ADD && g === -1)));
+}
+
+
+const JAW = [/^jaw/];
+
+/** 下颌单独成网：张嘴时口缘干净分开，不会拉丝 */
+export function jawedMeshes(key: string, s: Sculpt, voxel: number) {
+  return partsOf(s, JAW).map((prims, i) => meshAsync(`${key}${i}`, prims, { voxel }));
+}
+
+export async function jawedSkin(key: string, s: Sculpt, rig: Rig, voxel: number, mat: THREE.Material) {
+  return (await Promise.all(jawedMeshes(key, s, voxel))).map((d) => skinnedFrom(rig, geometryFrom(d), mat));
 }

@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import { Sculpt } from "../sculpt/sdf";
 import { meshAsync } from "../sculpt/meshPool";
-import { geometryFrom, skinnedFrom, Poser, anchor, keys } from "../sculpt/rig";
+import { geometryFrom, Poser, anchor, keys } from "../sculpt/rig";
 import { organicMaterial, eyeMaterial } from "../materials";
 import { StageModel, disposeGroup } from "../util";
 import { T3 } from "../sculpt/vec";
-import { spineBones, loftBody, skeletonFrom, BoneSpec, xrayController, newRig, swimWave, buildLimb, sprawlGait } from "./kit";
+import { spineBones, finFan, skeletonFrom, jawedMeshes, jawedSkin, BoneSpec, xrayController, newRig, swimWave, buildLimb, sprawlGait } from "./kit";
 
 const TAU = Math.PI * 2;
 
@@ -19,83 +19,87 @@ function sculptTiktaalik() {
   const spine = spineBones(s, { prefix: "sp", parent: "root", points: pts });
   s.addBone("head", "sp0", [1.75, 0.02, 0]);
   s.addBone("jaw", "head", [1.9, -0.1, 0]);
-  const prof = (t: number) => ({
-    h: 0.3 * Math.pow(Math.max(0.02, 1 - t), 0.55) + 0.02,
-    w: (t < 0.15 ? 0.46 + t * 0.4 : 0.52 * Math.pow(Math.max(0, 1 - (t - 0.15) / 0.9), 0.85)) + 0.03,
-  });
-  loftBody(s, pts, spine, prof, 26, { k: 0.14 });
-  // 腹部与背部配色、斑块
-  s.ellipsoid([0, -0.45, 0], [3.5, 0.3, 1.0], null, { op: "paint", color: "#c9c08a", falloff: 0.2, strength: 0.9, paints: ["color", "scales"], scales: 0.4 });
-  s.ellipsoid([0, 0.5, 0], [3.5, 0.3, 0.6], null, { op: "paint", color: "#4a4a28", falloff: 0.25, strength: 0.6 });
-  for (let i = 0; i < 9; i++) {
-    const x = 1.2 - i * 0.45;
-    for (const sd of [1, -1]) s.ellipsoid([x, 0.18, sd * 0.3], [0.12, 0.08, 0.14], null, { op: "paint", color: "#3a3a1e", falloff: 0.06, strength: 0.7 });
+  const bn = (x: number) => spine[pts.reduce((b, q, k) => (Math.abs(q[0] - x) < Math.abs(pts[b][0] - x) ? k : b), 0)];
+  // 躯干与尾：背腹略扁的流线体，后段侧扁
+  s.loft(
+    ([[1.86, 0.0, 0.42, 0.2, 0.19], [1.55, 0.01, 0.47, 0.27, 0.25], [1.1, 0.02, 0.53, 0.33, 0.3], [0.5, 0.02, 0.55, 0.35, 0.31], [-0.1, 0.02, 0.51, 0.33, 0.3], [-0.7, 0.04, 0.41, 0.29, 0.27], [-1.25, 0.06, 0.29, 0.245, 0.23], [-1.8, 0.08, 0.18, 0.2, 0.18], [-2.35, 0.1, 0.09, 0.14, 0.12], [-2.95, 0.13, 0.03, 0.05, 0.045]] as const).map(([x, y, w, t, b]) => ({ c: [x, y, 0] as T3, w, t, b, e: x > -0.8 ? 2.3 : 2, bone: bn(x) })),
+    { k: 0.06, caps: [0.5, 0.5] },
+  );
+  // 扁平三角形的头：吻端圆钝，颅顶低平
+  s.loft(
+    ([[2.86, -0.045, 0.17, 0.06, 0.05], [2.76, -0.04, 0.27, 0.09, 0.07], [2.55, -0.03, 0.35, 0.115, 0.08], [2.28, -0.015, 0.41, 0.135, 0.095], [1.98, 0.0, 0.47, 0.165, 0.12], [1.74, 0.0, 0.46, 0.175, 0.15]] as const).map(([x, y, w, t, b]) => ({ c: [x, y, 0] as T3, w, t, b, e: 2.5 })),
+    { bone: "head", k: 0.05, caps: [0.9, 0.3] },
+  );
+  // 配色：橄榄褐背、乳黄腹、不规则深斑
+  s.ellipsoid([0, -0.48, 0], [3.6, 0.32, 1.1], null, { op: "paint", color: "#d6c893", falloff: 0.2, strength: 0.92, paints: ["color", "scales"], scales: 0.55 });
+  s.ellipsoid([0, 0.55, 0], [3.5, 0.34, 0.7], null, { op: "paint", color: "#3f4526", falloff: 0.28, strength: 0.75 });
+  for (let i = 0; i < 40; i++) {
+    const x = 1.6 - (i % 20) * 0.21, sd = i < 20 ? 1 : -1, q = Math.sin(i * 12.9) * 0.5;
+    s.ellipsoid([x + q * 0.12, 0.2 + q * 0.12, sd * (0.34 + q * 0.14)], [0.085 + Math.abs(q) * 0.07, 0.07, 0.1], null, { op: "paint", color: "#262a14", falloff: 0.055, strength: 0.72 });
   }
-  // 扁平三角形的头
-  s.with({ bone: "head", k: 0.08 }, () => {
-    s.ellipsoid([2.05, 0.02, 0], [0.55, 0.19, 0.46], null);
-    s.ellipsoid([2.45, -0.01, 0], [0.38, 0.13, 0.3], null);
-    s.ellipsoid([2.78, -0.03, 0], [0.16, 0.1, 0.19], null);
-    // 头顶的眼睛与眉棱
+  s.with({ bone: "head", k: 0.05 }, () => {
     for (const sd of [1, -1]) {
-      s.ellipsoid([2.1, 0.19, sd * 0.2], [0.13, 0.08, 0.1], null, { k: 0.05 });
-      s.sphere([2.1, 0.23, sd * 0.2], 0.075, { op: "sub", k: 0.02 });
-      // 气孔（喷水孔）
-      s.ellipsoid([1.78, 0.16, sd * 0.22], [0.06, 0.02, 0.02], [0, sd * 0.4, 0], { op: "sub", k: 0.01, color: "#1e1a10" });
-      // 鼻孔
-      s.sphere([2.85, 0.03, sd * 0.1], 0.022, { op: "sub", k: 0.01 });
+      // 头顶的眼：隆起的眶脊与上下眼睑
+      s.ellipsoid([2.14, 0.135, sd * 0.165], [0.13, 0.075, 0.095], null, { k: 0.05 });
+      s.chain([[2.28, 0.14, sd * 0.2], [2.16, 0.235, sd * 0.2], [2.02, 0.2, sd * 0.2]], [0.022, 0.028, 0.024], { k: 0.03 });
+      s.sphere([2.14, 0.165, sd * 0.2], 0.079, { k: 0.015, color: "#4a4826" });
+      s.ellipsoid([2.14, 0.175, sd * 0.262], [0.062, 0.036, 0.05], [sd * -0.35, 0, 0], { op: "sub", k: 0.008 });
+      // 喷水孔、鼻孔、头侧感觉管
+      s.ellipsoid([1.8, 0.15, sd * 0.25], [0.075, 0.03, 0.022], [0, sd * 0.4, 0], { op: "sub", k: 0.02, color: "#1e1a10" });
+      s.sphere([2.82, 0.01, sd * 0.15], 0.022, { op: "sub", k: 0.014, color: "#1e1a10" });
+      for (let q = 0; q < 9; q++) s.sphere([2.7 - q * 0.1, 0.0 + q * 0.006, sd * (0.32 + q * 0.017)], 0.011, { op: "sub", k: 0.01, color: "#2a2814" });
     }
   });
-  s.with({ bone: "jaw", k: 0.06, color: "#b9b078" }, () => {
-    s.ellipsoid([2.25, -0.13, 0], [0.62, 0.07, 0.38], null);
+  s.with({ bone: "jaw", k: 0.03, color: "#c2b680", scales: 0.6 }, () => {
+    s.loft(
+      ([[2.82, -0.115, 0.16, 0.028, 0.03], [2.55, -0.122, 0.32, 0.034, 0.045], [2.2, -0.127, 0.39, 0.04, 0.065], [1.85, -0.12, 0.43, 0.046, 0.085]] as const).map(([x, y, w, t, b]) => ({ c: [x, y, 0] as T3, w, t, b, e: 2.4 })),
+      { caps: [0.8, 0.4] },
+    );
   });
-  s.ellipsoid([2.4, -0.09, 0], [0.62, 0.012, 0.42], null, { op: "sub", k: 0.01, bone: "head", color: "#2a2014" });
-  // 胸鳍：有肱骨、桡骨尺骨、腕骨的“鳍肢”
-  const finSkin = { color: "#7f7a48", scales: 0.6 };
-  const pec = [1, -1].map((sd) =>
-    buildLimb(s, specs, {
+  for (const sd of [1, -1]) s.chain([[2.84, -0.045, sd * 0.1], [2.55, -0.042, sd * 0.27], [2.2, -0.036, sd * 0.35], [1.85, -0.03, sd * 0.4]], [0.047, 0.05, 0.055, 0.055], { bone: "head", k: 0.05 });
+  s.loft([{ c: [3.2, -0.088, 0], w: 0.3, t: 0.011 }, { c: [2.5, -0.094, 0], w: 0.46, t: 0.011 }, { c: [2.0, -0.09, 0], w: 0.56, t: 0.006 }], { op: "sub", k: 0.014, bone: "head", color: "#2e1c12", caps: [0.1, 0.1] });
+  for (let q = 0; q < 26; q++) {
+    const u = Math.floor(q / 2) / 12, sd = q % 2 ? 1 : -1, x = 2.83 - u * 0.68, z = 0.15 + Math.pow(u, 0.6) * 0.235;
+    s.cone([x, -0.072, sd * z], [x, -0.125, sd * z * 1.01], 0.013, 0.003, { bone: "head", k: 0.004, color: "#efe6c8", scales: 0, gloss: 0.9 });
+  }
+  // 鳃盖后缘的颈褶
+  for (const sd of [1, -1]) s.chain([[1.76, 0.12, sd * 0.4], [1.7, -0.04, sd * 0.47], [1.78, -0.17, sd * 0.4]], [0.02, 0.028, 0.02], { op: "sub", k: 0.05, bone: "sp0" });
+  // 胸鳍：有肱骨、桡骨尺骨、腕骨的“鳍肢”，末端是鳍条扇
+  const finSkin = { color: "#6f6b3c", scales: 0.9 };
+  const pec = [1, -1].map((sd) => {
+    const l = buildLimb(s, specs, {
       name: "pec",
       side: sd as 1 | -1,
       parent: "sp1",
-      joints: [[1.2, -0.12, sd * 0.42], [1.35, -0.28, sd * 0.78], [1.55, -0.38, sd * 1.02], [1.72, -0.42, sd * 1.14]],
-      radii: [0.13, 0.1, 0.08, 0.06],
-      digits: {
-        count: 8,
-        base: () => [0, 0, 0],
-        dir: (i) => [Math.cos(-0.9 + i * 0.26) * 1, -0.08, sd * Math.sin(-0.9 + i * 0.26) + sd * 0.6],
-        len: (i) => 0.34 - Math.abs(i - 3.5) * 0.03,
-        r: 0.022,
-        color: "#8a8458",
-      },
+      up: [1, 0, 0],
+      joints: [[1.2, -0.1, sd * 0.42], [1.3, -0.2, sd * 0.8], [1.46, -0.36, sd * 1.0], [1.62, -0.41, sd * 1.12]],
+      radii: [0.17, 0.125, 0.1, 0.075],
+      digits: { count: 6, base: () => [0, 0, 0], dir: (i) => [Math.cos(-0.5 + i * 0.3), -0.04, sd * (Math.sin(-0.5 + i * 0.3) + 0.4)], len: () => 0.12, r: 0.03, color: "#7a7646" },
       skin: finSkin,
-    }),
-  );
-  // 鳍条之间的蹼
-  for (const sd of [1, -1]) {
-    for (let i = 0; i < 6; i++) {
-      const a = -0.8 + i * 0.3;
-      s.ellipsoid([1.72 + Math.cos(a) * 0.16, -0.42, sd * (1.14 + Math.sin(a) * 0.16 + 0.12)], [0.2, 0.018, 0.1], [0, -a * sd, 0], { bone: `pecH.${sd > 0 ? "L" : "R"}`, k: 0.05, color: "#9a9468", scales: 0 });
-    }
-  }
-  const pel = [1, -1].map((sd) =>
-    buildLimb(s, specs, {
+      bulk: 1.2,
+    });
+    const H = `pecH.${sd > 0 ? "L" : "R"}`;
+    finFan(s, { a: [1.66, -0.41, sd * 0.98], b: [1.42, -0.41, sd * 1.2], tips: [[2.05, -0.44, sd * 1.0], [2.08, -0.45, sd * 1.28], [1.92, -0.45, sd * 1.52], [1.62, -0.45, sd * 1.62], [1.3, -0.44, sd * 1.5]], rays: 18, r: 0.018, thin: 0.013, bone: H, color: "#a59a62", ray: "#5e5a30" });
+    return l;
+  });
+  const pel = [1, -1].map((sd) => {
+    const l = buildLimb(s, specs, {
       name: "pel",
       side: sd as 1 | -1,
       parent: "sp5",
-      joints: [[-0.95, -0.12, sd * 0.3], [-1.02, -0.22, sd * 0.52], [-1.12, -0.28, sd * 0.68], [-1.22, -0.3, sd * 0.76]],
-      radii: [0.085, 0.065, 0.05, 0.04],
-      digits: { count: 6, base: () => [0, 0, 0], dir: (i) => [-0.4 + i * 0.1, -0.05, sd * 0.8], len: () => 0.2, r: 0.016, color: "#8a8458" },
+      up: [1, 0, 0],
+      joints: [[-0.95, -0.1, sd * 0.3], [-1.02, -0.2, sd * 0.54], [-1.12, -0.3, sd * 0.68], [-1.2, -0.34, sd * 0.76]],
+      radii: [0.12, 0.085, 0.065, 0.05],
+      digits: { count: 4, base: () => [0, 0, 0], dir: (i) => [-0.4 + i * 0.15, -0.05, sd * 0.8], len: () => 0.08, r: 0.02, color: "#7a7646" },
       skin: finSkin,
-    }),
-  );
-  // 尾鳍褶
-  for (let i = 0; i < 10; i++) {
-    const u = i / 9;
-    const x = -1.6 - u * 1.4;
-    const bone = spine[Math.min(9, 6 + Math.round(u * 3))];
-    s.ellipsoid([x, 0.24 + Math.sin(u * Math.PI) * 0.12, 0], [0.18, 0.1 + Math.sin(u * Math.PI) * 0.12, 0.025], null, { bone, k: 0.05, color: "#8a845a", scales: 0 });
-    s.ellipsoid([x, -0.12 - Math.sin(u * Math.PI) * 0.1, 0], [0.18, 0.08 + Math.sin(u * Math.PI) * 0.1, 0.025], null, { bone, k: 0.05, color: "#8a845a", scales: 0 });
-  }
+    });
+    finFan(s, { a: [-1.08, -0.34, sd * 0.68], b: [-1.3, -0.34, sd * 0.72], tips: [[-0.95, -0.4, sd * 1.05], [-1.2, -0.41, sd * 1.18], [-1.5, -0.41, sd * 1.08], [-1.58, -0.4, sd * 0.85]], rays: 13, r: 0.015, thin: 0.011, bone: `pelH.${sd > 0 ? "L" : "R"}`, color: "#a59a62", ray: "#5e5a30" });
+    return l;
+  });
+  // 尾鳍
+  const tb = (u: number) => spine[Math.min(9, 6 + Math.round(u * 3))];
+  finFan(s, { a: [-1.35, 0.26, 0], b: [-2.95, 0.16, 0], tips: [[-1.5, 0.42, 0], [-2.0, 0.62, 0], [-2.55, 0.62, 0], [-3.05, 0.42, 0], [-3.3, 0.16, 0]], rays: 34, r: 0.017, thin: 0.012, bone: tb, color: "#8c8450", ray: "#4c4a28" });
+  finFan(s, { a: [-1.6, -0.1, 0], b: [-2.95, 0.1, 0], tips: [[-1.75, -0.28, 0], [-2.2, -0.42, 0], [-2.7, -0.34, 0], [-3.25, 0.08, 0]], rays: 26, r: 0.017, thin: 0.012, bone: tb, color: "#8c8450", ray: "#4c4a28" });
   // 骨架规格：脊椎、粗壮的肋骨、肩带
   for (let i = 0; i < pts.length - 1; i++) {
     for (let k = 0; k < 2; k++) {
@@ -112,21 +116,21 @@ function sculptTiktaalik() {
 
 export function prepareTiktaalik() {
   const { s } = sculptTiktaalik();
-  void meshAsync("tik:skin", s.prims, { voxel: 0.016 });
+  jawedMeshes("tik:skin", s, 0.0145);
 }
 
 export async function buildTiktaalik(): Promise<StageModel> {
   const T = sculptTiktaalik();
   const { s, spine } = T;
   const rig = newRig(s);
-  const d = await meshAsync("tik:skin", s.prims, { voxel: 0.016 });
-  const mat = organicMaterial({ roughness: 0.42, clearcoat: 0.55, clearcoatRoughness: 0.25, scaleFreq: 26, scaleAniso: [0.75, 1.3, 1.05], bump: 0.004, mottle: 0.2, mottleFreq: 1.6 });
-  const skin = skinnedFrom(rig, geometryFrom(d), mat);
+  const mat = organicMaterial({ roughness: 0.46, clearcoat: 0.4, clearcoatRoughness: 0.3, scaleFreq: 22, scaleAniso: [0.8, 1.25, 1.05], scaleVar: 0.8, bump: 1, mottle: 0.3, mottleFreq: 1.8, blotch: 0.25, blotchColor: "#6a5a2a", sss: [0.15, 0.12, 0.06] });
+  const skin = await jawedSkin("tik:skin", s, rig, 0.0145, mat);
   const eyeMat = eyeMaterial("#b89a3a", { sclera: "#3a3424", irisSize: 0.7, pupil: 0.5 });
   for (const sd of [1, -1]) {
-    const e = new THREE.Mesh(new THREE.SphereGeometry(0.07, 20, 14), eyeMat);
-    e.position.set(2.1 - 1.75, 0.2, sd * 0.2);
-    e.rotation.set(-0.9, sd > 0 ? 0.3 : Math.PI - 0.3, 0);
+    const e = new THREE.Mesh(new THREE.SphereGeometry(0.07, 32, 22), eyeMat);
+    e.position.set(2.14 - 1.75, 0.163 - 0.02, sd * 0.205);
+    e.rotation.set(sd > 0 ? -0.35 : 0.35, sd > 0 ? 0.12 : Math.PI - 0.12, 0, "YXZ");
+    if (sd < 0) e.rotation.x = -0.35;
     rig.bones.head.add(e);
   }
   const g = new THREE.Group();
@@ -135,7 +139,7 @@ export async function buildTiktaalik(): Promise<StageModel> {
   const xr = xrayController({
     key: "tik",
     rig,
-    skins: [skin],
+    skins: skin,
     voxel: 0.014,
     skeleton: () =>
       skeletonFrom(s, T.specs, (k) => {
@@ -155,10 +159,10 @@ export async function buildTiktaalik(): Promise<StageModel> {
   return {
     group: g,
     lift: 0,
-    focus: new THREE.Vector3(0.2, 0.5, 0),
+    focus: new THREE.Vector3(0.25, 0.62, 0),
     distance: 7.6,
-    azimuth: 0.62,
-    elevation: 0.3,
+    azimuth: 0.66,
+    elevation: 0.09,
     anchors,
     actions: [
       { id: "pushup", label: "用鳍肢撑起身体" },
@@ -222,29 +226,45 @@ function sculptHylonomus() {
   const spine = spineBones(s, { prefix: "sp", parent: "root", points: pts });
   s.addBone("head", "sp0", [1.5, 0.02, 0]);
   s.addBone("jaw", "head", [1.62, -0.06, 0]);
-  const prof = (t: number) => {
-    const body = t < 0.4 ? 0.2 + Math.sin(Math.min(1, t / 0.4) * Math.PI) * 0.06 : 0.2 * Math.pow(Math.max(0, 1 - (t - 0.4) / 0.62), 1.1) + 0.012;
-    return { h: body * 0.95, w: body * 1.15 };
-  };
-  loftBody(s, pts, spine, prof, 30, { k: 0.08 });
-  // 头：楔形吻部
-  s.with({ bone: "head", k: 0.05 }, () => {
-    s.ellipsoid([1.72, 0.03, 0], [0.3, 0.15, 0.17], null);
-    s.ellipsoid([2.02, 0.0, 0], [0.24, 0.1, 0.11], [0, 0, -0.08]);
+  const bn = (x: number) => spine[pts.reduce((b, q, k) => (Math.abs(q[0] - x) < Math.abs(pts[b][0] - x) ? k : b), 0)];
+  s.loft(
+    [
+      ...([[1.6, 0.03, 0.12, 0.115, 0.1], [1.35, 0.02, 0.145, 0.135, 0.13], [1.05, 0.0, 0.2, 0.17, 0.17], [0.65, -0.01, 0.235, 0.19, 0.2], [0.2, -0.015, 0.255, 0.195, 0.215], [-0.15, -0.01, 0.225, 0.185, 0.185]] as const).map(([x, y, w, t, b]) => ({ c: [x, y, 0] as T3, w, t, b, bone: bn(x) })),
+      ...pts.slice(4).map((q, i) => ({ c: q, w: [0.185, 0.125, 0.088, 0.064, 0.045, 0.03, 0.014][i], t: [0.17, 0.125, 0.092, 0.068, 0.048, 0.031, 0.014][i], bone: spine[4 + i] })),
+    ],
+    { k: 0.05, caps: [0.5, 0.8] },
+  );
+  // 头：三角形的蜥形头骨，吻尖而颊阔
+  s.loft(
+    ([[2.36, -0.005, 0.04, 0.035, 0.03], [2.24, 0.005, 0.074, 0.055, 0.05], [2.05, 0.02, 0.112, 0.08, 0.064], [1.85, 0.035, 0.15, 0.105, 0.08], [1.66, 0.035, 0.165, 0.11, 0.09], [1.48, 0.03, 0.135, 0.105, 0.095]] as const).map(([x, y, w, t, b]) => ({ c: [x, y, 0] as T3, w, t, b, e: 2.3 })),
+    { bone: "head", k: 0.03, caps: [0.9, 0.4] },
+  );
+  s.with({ bone: "head", k: 0.02 }, () => {
     for (const sd of [1, -1]) {
-      s.sphere([1.82, 0.1, sd * 0.12], 0.05, { op: "sub", k: 0.02 });
-      s.sphere([2.22, 0.04, sd * 0.045], 0.014, { op: "sub", k: 0.006 });
-      s.ellipsoid([1.8, 0.14, sd * 0.1], [0.07, 0.025, 0.04], null, { k: 0.03 });
+      s.chain([[2.02, 0.075, sd * 0.085], [1.88, 0.125, sd * 0.115], [1.72, 0.12, sd * 0.125]], [0.013, 0.02, 0.016], { k: 0.02 });
+      s.sphere([1.87, 0.07, sd * 0.107], 0.0475, { k: 0.012, color: "#5a4a2c" });
+      s.ellipsoid([1.87, 0.072, sd * 0.15], [0.038, 0.024, 0.03], null, { op: "sub", k: 0.005 });
+      s.sphere([2.31, 0.02, sd * 0.042], 0.0105, { op: "sub", k: 0.007, color: "#1a140c" });
     }
   });
-  s.with({ bone: "jaw", k: 0.03, color: "#b8a57a" }, () => s.ellipsoid([1.88, -0.07, 0], [0.33, 0.045, 0.12], null));
-  s.ellipsoid([2.0, -0.04, 0], [0.33, 0.006, 0.16], null, { op: "sub", k: 0.006, bone: "head" });
-  // 配色：背部浅色纵纹、体侧斑点、浅色腹部
-  s.ellipsoid([0, -0.3, 0], [4, 0.2, 0.6], null, { op: "paint", color: "#c8b88a", falloff: 0.12, strength: 0.9 });
-  s.ellipsoid([-0.5, 0.25, 0], [2.4, 0.08, 0.05], null, { op: "paint", color: "#a89060", falloff: 0.04, strength: 0.8 });
-  for (let i = 0; i < 14; i++) {
-    const x = 1.2 - i * 0.28;
-    for (const sd of [1, -1]) s.sphere([x, 0.1, sd * 0.2 + (x < -0.5 ? 0.1 : 0)], 0.045, { op: "paint", color: "#3a2e1c", falloff: 0.025, strength: 0.7 });
+  s.with({ bone: "jaw", k: 0.012, color: "#a8966a" }, () => {
+    s.loft(([[2.3, -0.046, 0.036, 0.013, 0.016], [2.05, -0.051, 0.084, 0.016, 0.026], [1.8, -0.056, 0.125, 0.02, 0.036], [1.6, -0.052, 0.138, 0.028, 0.05]] as const).map(([x, y, w, t, b]) => ({ c: [x, y, 0] as T3, w, t, b, e: 2.3 })), { caps: [0.8, 0.5] });
+  });
+  for (const sd of [1, -1]) s.chain([[2.32, -0.014, sd * 0.02], [2.05, -0.013, sd * 0.066], [1.8, -0.012, sd * 0.11], [1.62, -0.006, sd * 0.125]], [0.02, 0.023, 0.025, 0.026], { bone: "head", k: 0.025, color: "#a8925e" });
+  s.loft([{ c: [2.5, -0.035, 0], w: 0.12, t: 0.0055 }, { c: [2.0, -0.04, 0], w: 0.2, t: 0.0055 }, { c: [1.68, -0.034, 0], w: 0.26, t: 0.003 }], { op: "sub", k: 0.008, bone: "head", color: "#2a1a10", caps: [0.1, 0.1] });
+  // 脊背的小棘鳞
+  for (let i = 0; i < 44; i++) {
+    const x = 1.42 - i * 0.046, q = pts.findIndex((v, k) => k < pts.length - 1 && x <= v[0] && x >= pts[k + 1][0]);
+    if (q < 0) continue;
+    const top = x > 1.05 ? 0.15 : x > -0.2 ? 0.185 : 0.16;
+    s.cone([x + 0.012, top - 0.02, 0], [x - 0.02, top + 0.028, 0], 0.013, 0.003, { bone: spine[q], k: 0.012, color: "#8a7444" });
+  }
+  // 配色：褐底、黄绿纵纹、体侧网斑、乳白腹
+  s.ellipsoid([0, -0.3, 0], [4, 0.2, 0.7], null, { op: "paint", color: "#dccb98", falloff: 0.12, strength: 0.92 });
+  for (const sd of [1, -1]) s.chain([[1.9, 0.1, sd * 0.13], [1.3, 0.11, sd * 0.13], [0.5, 0.13, sd * 0.19], [-0.3, 0.12, sd * 0.16], [-1.0, 0.08, 0.1 + sd * 0.08]], [0.018, 0.022, 0.026, 0.022, 0.014], { op: "paint", color: "#c8b050", falloff: 0.022, strength: 0.9 });
+  for (let i = 0; i < 60; i++) {
+    const x = 1.35 - (i % 30) * 0.125, sd = i < 30 ? 1 : -1, w = Math.sin(i * 7.7), zc = x < -0.8 ? 0.05 + (-0.8 - x) * 0.27 : 0;
+    s.ellipsoid([x, 0.0 + w * 0.07, zc + sd * (x > -0.5 ? 0.21 : 0.11)], [0.034, 0.05, 0.05], [0, 0, w], { op: "paint", color: "#2c2212", falloff: 0.024, strength: 0.8 });
   }
   const skin = { color: "#6b5a38", scales: 1 };
   // 四肢：从身体两侧伸出（外展），肘膝弯折向下
@@ -254,8 +274,9 @@ function sculptHylonomus() {
       side: sd as 1 | -1,
       parent: "sp1",
       joints: [[1.05, -0.06, sd * 0.18], [1.1, -0.04, sd * 0.46], [1.2, -0.3, sd * 0.52], [1.3, -0.36, sd * 0.56]],
-      radii: [0.055, 0.045, 0.035, 0.03],
-      digits: { count: 5, base: (i) => [0, 0, sd * (i - 2) * 0.025], dir: (i) => [0.9 - Math.abs(i - 2) * 0.1, -0.1, sd * (i - 1.5) * 0.35], len: (i) => [0.08, 0.11, 0.13, 0.12, 0.08][i], r: 0.013, claw: true },
+      radii: [0.075, 0.055, 0.04, 0.034],
+      up: [1, 0, 0],
+      digits: { count: 5, base: (i) => [0, 0, sd * (i - 2) * 0.025], dir: (i) => [0.9 - Math.abs(i - 2) * 0.1, -0.1, sd * (i - 1.5) * 0.35], len: (i) => [0.1, 0.14, 0.165, 0.155, 0.11][i], r: 0.0155, claw: true },
       skin,
       bulk: 0.8,
     }),
@@ -266,8 +287,9 @@ function sculptHylonomus() {
       side: sd as 1 | -1,
       parent: "sp4",
       joints: [[-0.3, -0.05, sd * 0.18], [-0.25, -0.02, sd * 0.52], [-0.38, -0.3, sd * 0.6], [-0.3, -0.36, sd * 0.68]],
-      radii: [0.07, 0.055, 0.04, 0.034],
-      digits: { count: 5, base: (i) => [0, 0, sd * (i - 2) * 0.028], dir: (i) => [0.85 - Math.abs(i - 2) * 0.1, -0.1, sd * (i - 1) * 0.38], len: (i) => [0.08, 0.12, 0.15, 0.17, 0.12][i], r: 0.014, claw: true },
+      radii: [0.098, 0.068, 0.045, 0.038],
+      up: [1, 0, 0],
+      digits: { count: 5, base: (i) => [0, 0, sd * (i - 2) * 0.028], dir: (i) => [0.85 - Math.abs(i - 2) * 0.1, -0.1, sd * (i - 1) * 0.38], len: (i) => [0.11, 0.16, 0.2, 0.225, 0.15][i], r: 0.0165, claw: true },
       skin,
       bulk: 0.9,
     }),
@@ -327,7 +349,7 @@ function sculptEggInside() {
 
 export function prepareHylonomus() {
   const { s } = sculptHylonomus();
-  void meshAsync("hylo:skin", s.prims, { voxel: 0.009 });
+  jawedMeshes("hylo:skin", s, 0.0078);
   void meshAsync("hylo:egg", sculptEgg().prims, { voxel: 0.004 });
   void meshAsync("hylo:egginside", sculptEggInside().prims, { voxel: 0.004 });
 }
@@ -336,17 +358,17 @@ export async function buildHylonomus(): Promise<StageModel> {
   const H = sculptHylonomus();
   const { s, spine } = H;
   const rig = newRig(s);
-  const [d, eggD, insideD] = await Promise.all([
-    meshAsync("hylo:skin", s.prims, { voxel: 0.009 }),
+  const [, eggD, insideD] = await Promise.all([
+    Promise.all(jawedMeshes("hylo:skin", s, 0.0078)),
     meshAsync("hylo:egg", sculptEgg().prims, { voxel: 0.004 }),
     meshAsync("hylo:egginside", sculptEggInside().prims, { voxel: 0.004 }),
   ]);
-  const mat = organicMaterial({ roughness: 0.5, clearcoat: 0.35, scaleFreq: 55, scaleAniso: [0.8, 1.2, 1.0], bump: 0.0025, mottle: 0.25, mottleFreq: 3 });
-  const skin = skinnedFrom(rig, geometryFrom(d), mat);
+  const mat = organicMaterial({ roughness: 0.48, clearcoat: 0.35, scaleFreq: 42, scaleAniso: [0.85, 1.2, 1.0], scaleVar: 0.85, bump: 1, mottle: 0.3, mottleFreq: 4, irid: 0.12, sss: [0.12, 0.08, 0.05] });
+  const skin = await jawedSkin("hylo:skin", s, rig, 0.0078, mat);
   const eyeMat = eyeMaterial("#9a7a28", { sclera: "#2a2418", irisSize: 0.8, pupil: 0.45 });
   for (const sd of [1, -1]) {
-    const e = new THREE.Mesh(new THREE.SphereGeometry(0.042, 18, 12), eyeMat);
-    e.position.set(1.82 - 1.5, 0.08, sd * 0.11);
+    const e = new THREE.Mesh(new THREE.SphereGeometry(0.042, 28, 20), eyeMat);
+    e.position.set(1.87 - 1.5, 0.07 - 0.02, sd * 0.109);
     e.rotation.y = sd > 0 ? 0.2 : Math.PI - 0.2;
     rig.bones.head.add(e);
   }
@@ -392,7 +414,7 @@ export async function buildHylonomus(): Promise<StageModel> {
   const xr = xrayController({
     key: "hylo",
     rig,
-    skins: [skin],
+    skins: skin,
     voxel: 0.006,
     skeleton: () =>
       skeletonFrom(s, H.specs, (k) => {
@@ -428,10 +450,10 @@ export async function buildHylonomus(): Promise<StageModel> {
   return {
     group: g,
     lift: 0,
-    focus: new THREE.Vector3(0.6, 0.35, 0.4),
-    distance: 6.2,
-    azimuth: 0.4,
-    elevation: 0.38,
+    focus: new THREE.Vector3(0.75, 0.62, 0.3),
+    distance: 6.3,
+    azimuth: 0.5,
+    elevation: 0.13,
     anchors,
     actions: [{ id: "crawl", label: "爬行一圈" }],
     play: (a) => {

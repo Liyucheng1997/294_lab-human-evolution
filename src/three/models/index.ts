@@ -1,19 +1,18 @@
 import type { StageModel } from "../util";
 import { buildProkaryote, prepareProkaryote, buildCyano, prepareCyano, buildEuk, prepareEuk } from "../creatures/micro";
-import { buildDickinsonia } from "./aquatic";
+import { buildDickinsonia } from "../creatures/dickinsonia";
 import { buildTiktaalik, prepareTiktaalik, buildHylonomus, prepareHylonomus } from "../creatures/tetrapods";
 import { buildMorganucodon, prepareMorganucodon, buildArchicebus, prepareArchicebus } from "../creatures/mammals";
 import { buildHomininModel, prepareHominin } from "../creatures/hominin";
 import { buildMyllokunmingia, prepareMyllokunmingia, buildEntelognathus, prepareEntelognathus } from "../creatures/fish";
 
 type AsyncBuilder = () => Promise<StageModel>;
-const sync = (f: () => StageModel): AsyncBuilder => async () => f();
 
 export const modelBuilders: Record<string, AsyncBuilder> = {
   prokaryote: buildProkaryote,
   cyanobacteria: buildCyano,
   eukaryote: buildEuk,
-  ediacaran: sync(buildDickinsonia),
+  ediacaran: buildDickinsonia,
   chordate: buildMyllokunmingia,
   jawed: buildEntelognathus,
   tetrapod: buildTiktaalik,

@@ -16,7 +16,7 @@ const cache = new Map<string, Promise<MeshData>>();
 
 function pool() {
   if (workers.length) return workers;
-  const n = Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 1));
+  const n = Math.max(2, Math.min(7, (navigator.hardwareConcurrency || 4) - 1));
   for (let i = 0; i < n; i++) {
     const w = new Worker(new URL("./mesh.worker.ts", import.meta.url), { type: "module" });
     w.onmessage = (e: MessageEvent) => {

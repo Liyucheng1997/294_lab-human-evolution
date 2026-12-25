@@ -1,38 +1,28 @@
-import * as THREE from "three";
 import type { EnvKind } from "../data/stages";
-import { EnvScene, envDefaults } from "./env/common";
-import { buildLegacy } from "./env/legacy";
-import { buildSavanna, buildWoodland } from "./env/savanna";
-import { buildCave } from "./env/cave";
+import type { EnvScene } from "./env/common";
+import { buildVent, buildSunlit, buildMicro } from "./env/micro";
+import { buildSeafloor, buildCambrian, buildSilurian } from "./env/sea";
+import { buildShore, buildSwamp, buildNight, buildCanopy, buildPlain, buildCave } from "./env/land";
 
 export type { EnvScene };
 
-export function buildEnvironment(kind: EnvKind): EnvScene {
-  switch (kind) {
-    case "savanna":
-      return buildSavanna();
-    case "woodland":
-      return buildWoodland();
-    case "cave":
-      return buildCave();
-    default: {
-      const L = buildLegacy(kind);
-      return envDefaults(L.group, { top: "#" + L.hemiSky.getHexString(), horizon: "#" + L.fogColor.getHexString(), bottom: "#" + L.hemiGround.getHexString() }, {
-        background: L.background,
-        fogColor: L.fogColor,
-        fogNear: L.fogNear,
-        fogFar: L.fogFar,
-        hemiSky: L.hemiSky,
-        hemiGround: L.hemiGround,
-        hemiIntensity: L.hemiIntensity * 0.5,
-        sunColor: L.sunColor,
-        sunIntensity: L.sunIntensity,
-        sunPosition: L.sunPosition,
-        envIntensity: 0.6,
-        update: (t, dt) => L.update(t, dt),
-        dispose: L.dispose,
-        tint: new THREE.Color(1, 1, 1),
-      });
-    }
-  }
-}
+const BUILDERS: Record<EnvKind, () => Promise<EnvScene>> = {
+  vent: buildVent,
+  sunlit: buildSunlit,
+  micro: buildMicro,
+  seafloor: buildSeafloor,
+  cambrian: buildCambrian,
+  silurian: buildSilurian,
+  shore: buildShore,
+  swamp: buildSwamp,
+  night: buildNight,
+  canopy: buildCanopy,
+  woodland: () => buildPlain("woodland"),
+  laetoli: () => buildPlain("laetoli"),
+  savanna: () => buildPlain("savanna"),
+  dusk: () => buildPlain("dusk"),
+  cave: buildCave,
+};
+
+/** 每一站都有自己的时代场景；分段异步构建，过场动画期间不会卡顿 */
+export const buildEnvironment = (kind: EnvKind): Promise<EnvScene> => BUILDERS[kind]();

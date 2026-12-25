@@ -2,6 +2,7 @@ import "./styles.css";
 import { stages, brainComparison, calendarDate, type Chapter, type Hotspot } from "./data/stages";
 import { EvolutionApp } from "./three/app";
 import { renderTree } from "./tree";
+import { Color } from "three";
 import { HOMOLOGY } from "./three/materials";
 import type { StageModel } from "./three/util";
 
@@ -52,12 +53,20 @@ if (import.meta.env.DEV) {
     (w.__step as (n: number) => void)(n);
   };
   w.__neutral = () => {
-    const env = (app as unknown as { env: { group: { visible: boolean } } }).env;
-    env.group.visible = false;
-    (app.scene.background as { set: (c: string) => void }).set("#9a9a9a");
-    app.fog.far = 1e4;
-    (document.querySelector(".panel") as HTMLElement).style.display = "none";
-    ($("labels") as HTMLElement).style.display = "none";
+    // 摄影棚：灰底、三点光，用来检查造型
+    const X = app as unknown as { env: { group: { visible: boolean }; sunPosition: { set: (...a: number[]) => void } }; cine: { params: Record<string, unknown> } };
+    X.env.group.visible = false;
+    X.env.sunPosition.set(-0.55, 0.75, 0.75);
+    app.scene.background = new Color("#8c9094");
+    app.sun.color.set("#fff4e6");
+    app.sun.intensity = 3.6;
+    app.rim.intensity = 2.2;
+    app.hemi.color.set("#cfdcf0");
+    app.hemi.groundColor.set("#6a5a50");
+    app.hemi.intensity = 1.1;
+    app.scene.environmentIntensity = 0.25;
+    Object.assign(X.cine.params, { fogDensity: 0, shaft: 0, gobo: 0, goboSurface: 0, dof: 0, saturation: 1 });
+    app.cine.params.absorb.set(0, 0, 0);
   };
 }
 
@@ -169,7 +178,6 @@ async function goTo(i: number, opts: { instant?: boolean; force?: boolean } = {}
   renderPanel(i);
   location.hash = stages[i].id;
   if (playTimer) window.clearTimeout(playTimer);
-  if (envChanges && !opts.instant) veil.classList.add("on");
   try {
     const loaded = await app.setStage(stages[i], { animateCamera: !envChanges && !opts.instant });
     if (token !== navigationToken || !loaded) return;
